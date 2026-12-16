@@ -14,6 +14,7 @@ import os
 import random
 import time
 import traceback
+import warnings
 from typing import Optional
 import numpy as np
 import pandas as pd
@@ -33,7 +34,7 @@ parser.add_argument(
     help="create explanations, evaluate existing explanations, or do both",
 )
 parser.add_argument("--num_samples", type=int, default=200,
-                    help="number of test interactions used when creating explanations")
+                    help="maximum number of test interactions, split across prediction ranges")
 parser.add_argument("--use_default_events", action="store_true",
                     help="replace removed events with computed default values instead of zeroing them")
 args = parser.parse_args()
@@ -103,16 +104,50 @@ def normalize_explainer_name(name: str) -> str:
         ) from exc
 
 
-def select_test_edges(full_data, train_data, num_samples: int):
+def select_test_edges(full_data, train_data, num_samples: int, model, sampler):
     candidates = np.where(
         (~np.isnan(full_data.labels))
         & (~np.isin(full_data.edge_ids, train_data.edge_ids))
     )[0].tolist()
-    if num_samples < 1 or num_samples > len(candidates):
-        raise ValueError(
-            f"num_samples must be between 1 and {len(candidates)}, got {num_samples}"
-        )
-    indices = random.sample(candidates, num_samples)
+    if num_samples < 1:
+        raise ValueError(f"num_samples must be positive, got {num_samples}")
+
+    random.shuffle(candidates)
+    base, remainder = divmod(num_samples, 3)
+    quotas = [base + (i < remainder) for i in range(3)]
+    buckets = [[], [], []]
+    for start in range(0, len(candidates), 32):
+        if all(len(bucket) == quota for bucket, quota in zip(buckets, quotas)):
+            break
+        batch = candidates[start:start + 32]
+        predictions = get_prediction(
+            model, sampler,
+            full_data.src_node_ids[batch].astype(int),
+            full_data.dst_node_ids[batch].astype(int),
+            full_data.node_interact_times[batch].astype(float),
+        )[1]
+        if not np.all(np.isfinite(predictions)):
+            raise ValueError("Non-finite model prediction while selecting test interactions")
+        for index, prediction in zip(batch, predictions):
+            if prediction < 0.1:
+                bucket = 0
+            elif 0.45 <= prediction <= 0.55:
+                bucket = 1
+            elif prediction > 0.9:
+                bucket = 2
+            else:
+                continue
+            if len(buckets[bucket]) < quotas[bucket]:
+                buckets[bucket].append(index)
+
+    ranges = ("below 0.1", "between 0.45 and 0.55", "above 0.9")
+    for label, bucket, quota in zip(ranges, buckets, quotas):
+        if len(bucket) < quota:
+            warnings.warn(
+                f"Prediction range {label}: found {len(bucket)} of {quota} requested events",
+                stacklevel=2,
+            )
+    indices = [index for bucket in buckets for index in bucket]
     return (
         full_data.src_node_ids[indices].astype(int),
         full_data.dst_node_ids[indices].astype(int),
@@ -195,7 +230,7 @@ def create_explanations(name: str, model, full_sampler, train_sampler, full_data
     random.seed(42)
     
     srcs, dsts, timestamps, targets = select_test_edges(
-        full_data, train_data, args.num_samples
+        full_data, train_data, args.num_samples, model, full_sampler
     )
     explainer = make_explainer(
         name, model, full_sampler, train_sampler, full_data, train_data,

@@ -83,6 +83,8 @@ python -m Evaluation.explain_and_evaluate \
 
 The `--action` option can also be `create` or `evaluate`. Use `create` to generate missing explanation files, then use `evaluate` to evaluate files already stored in `Results/Explanations/`. `--use_default_events` enables the default-event replacement used by the evaluation code.
 
+When creating explanations, `--num_samples` is split as evenly as possible among non-training interactions with predicted probabilities below 0.1, between 0.45 and 0.55 (inclusive), and above 0.9. Any remainder is assigned to the ranges in that order. Sampling is random without replacement; a warning is emitted for each range with too few events, and the total may be smaller than requested.
+
 The output directory has this structure:
 
 ```text

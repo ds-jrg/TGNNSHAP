@@ -237,7 +237,7 @@ class SubgraphXTExplainer(Explainer):
         self.explainer = _DyGLibSubgraphXTG(
             self.facade, model_name, "subgraphx_tg", dataset, self.events, "event",
             device=CONFIG.model.device, results_dir=str(results_dir), debug_mode=False,
-            threshold_num=20, save_results=False, mcts_saved_dir=str(results_dir),
+            threshold_num=880, save_results=False, mcts_saved_dir=str(results_dir),
             load_results=False, rollout=params.num_rollouts, min_atoms=params.min_atoms,
             c_puct=5, navigator=navigator, navigator_type="mlp", pg_positive=True,
         )
